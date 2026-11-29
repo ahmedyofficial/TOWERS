@@ -778,15 +778,213 @@ let lt=0;new MutationObserver(()=>{clearTimeout(lt);lt=setTimeout(labelTables,60
 showView('home');
 })();
 </script>
+<style>
+body.viewonly #newSoBtn,body.viewonly #editSoBtn,body.viewonly #deleteSoBtn,body.viewonly #newWoBtn,body.viewonly #editWoBtn,body.viewonly #deleteWoBtn,body.viewonly #newTypeBtn,body.viewonly label[for=typeExcel],body.viewonly #toggleManualBtn,body.viewonly #addTypeRowBtn,body.viewonly #deleteTypeBtn,body.viewonly #addAngleBtn,body.viewonly #addSheetBtn,body.viewonly [data-material-edit],body.viewonly [data-material-move],body.viewonly [data-material-delete],body.viewonly .movement-delete,body.viewonly [data-delete-part],body.viewonly .full-btn,body.viewonly .stepper .step-btn{display:none!important}
+body.viewonly .qtyinput,body.viewonly .date-choice,body.viewonly .production-date-input,body.viewonly .manufacturing-history,body.viewonly .edit-cell{background:#f3f5f7!important;color:#4b5a6b;cursor:not-allowed;resize:none}
+body.viewonly .stepper{padding:3px 8px}
+.ldr-spin{width:46px;height:46px;border:5px solid #d6e0ea;border-top-color:#0f766e;border-radius:50%;animation:ldrspin .8s linear infinite;margin:0 auto 14px}
+@keyframes ldrspin{to{transform:rotate(360deg)}}
+#ldr{position:fixed;inset:0;z-index:99999;background:#f5f7fb;display:grid;place-items:center;font-family:Cairo,Tahoma,Arial,sans-serif;direction:rtl;padding:20px}
+#ldr .box{text-align:center;max-width:380px;color:#182230}
+#ldr .box b{display:block;font-size:16px;margin-bottom:6px}
+#ldr .box p{font-size:12px;color:#667085;line-height:1.9;margin:0 0 14px}
+.ldr-btn{font:700 12px Cairo,Tahoma,Arial;border:0;border-radius:10px;padding:10px 18px;cursor:pointer;background:linear-gradient(135deg,#0f766e,#0b8790);color:#fff}
+#fbBar{position:fixed;bottom:14px;right:14px;z-index:9;background:#fff;border:1px solid #d6e0ea;border-radius:22px;padding:6px 8px 6px 12px;font:600 11px Cairo,Tahoma,Arial,sans-serif;box-shadow:0 4px 14px rgba(15,23,42,.12);direction:rtl;display:flex;align-items:center;gap:8px}
+#fbBar button{font:700 11px Cairo,Tahoma,Arial;border:0;border-radius:14px;padding:5px 11px;cursor:pointer;background:#e6f4f2;color:#0f766e}
+#fbLogin{position:fixed;inset:0;z-index:99998;background:#132c2580;display:none;place-items:center;padding:15px;direction:rtl;font-family:Cairo,Tahoma,Arial,sans-serif}
+#fbLogin.open{display:grid}
+#fbLogin form{width:min(360px,100%);background:#fff;border-radius:17px;padding:22px;box-shadow:0 20px 70px #10292040}
+#fbLogin h2{font-size:18px;margin:0 0 4px}#fbLogin p{font-size:11px;color:#667085;margin:0 0 14px}
+#fbLogin input{width:100%;font:13px Cairo,Arial;border:1px solid #d6e0ea;border-radius:9px;padding:10px;margin-bottom:10px;direction:ltr;text-align:left}
+#fbLogin .err{color:#c0392b;font-size:11px;min-height:16px;margin-bottom:8px}
+#fbLogin .row{display:flex;gap:8px}
+@media(max-width:700px){#fbBar{bottom:72px}}
+</style>
 <script>
-/* تحميل التطبيق: لو المتصفح بيمنع localStorage (مثلاً داخل إطار) بنستخدم تخزين مؤقت في الذاكرة */
+/* ===== تحميل التطبيق من Firebase Realtime Database ===== */
 (function(){
+var CFG={apiKey:"AIzaSyCX3uBFDpavKJC_X137vk57UYcq_l4pI5I",authDomain:"yehia-tracker.firebaseapp.com",databaseURL:"https://yehia-tracker-default-rtdb.europe-west1.firebasedatabase.app",projectId:"yehia-tracker",storageBucket:"yehia-tracker.firebasestorage.app",messagingSenderId:"645947232908",appId:"1:645947232908:web:f0011f11b2d8c9bed821a9"};
+var BASE='https://www.gstatic.com/firebasejs/10.12.2/';
+var OK='riwaq-so-wo-production-v1',TK='riwaq-types-data-v1',IK='yehia-raw-materials-v1',KEYS=[OK,TK,IK];
 try{window.__ls=window.localStorage}catch(e){}
-var ok=true;try{window.localStorage.setItem('__t','1');window.localStorage.removeItem('__t')}catch(e){ok=false}
-if(!ok){var m={};try{Object.defineProperty(window,'localStorage',{value:{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}}},configurable:true})}catch(e){}}
-var sc=document.createElement('script');sc.text=document.getElementById('app-code').textContent;document.body.appendChild(sc);
+var cache={},remote={},admin=false,seeded=false,A,Au,D,app,auth,db;
+var offline=false,timer=0,flushing=false,dirty=false,failN=0,stopRetry=false,state='';
+
+function $id(i){return document.getElementById(i)}
+function tmo(p,ms,msg){return Promise.race([p,new Promise(function(_,rej){setTimeout(function(){rej(new Error(msg||'انتهت المهلة'))},ms)})])}
+function parse(s){try{return JSON.parse(s)}catch(e){return null}}
+function enc(s){return encodeURIComponent(String(s)).replace(/\./g,'%2E')}
+function byI(a,b){return (a._i||0)-(b._i||0)}
+
+/* ---------- شاشة التحميل ---------- */
+var ov=document.createElement('div');ov.id='ldr';
+function showLoad(msg){ov.innerHTML='<div class="box"><div class="ldr-spin"></div><b>'+msg+'</b><p>لحظات من فضلك…</p></div>'}
+function showFail(msg){ov.innerHTML='<div class="box"><b>⚠ تعذّر تحميل البيانات</b><p>'+msg+'<br>تأكد من الإنترنت وحاول مرة تانية. لن يفتح الموقع قبل تحميل البيانات حتى لا تضيع أي تعديلات.</p><button class="ldr-btn" id="ldrRetry">إعادة المحاولة</button><br><br><button class="ldr-btn" id="ldrOff" style="background:#eef2f6;color:#182230">فتح بدون اتصال (عرض فقط، بدون حفظ)</button></div>';$id('ldrRetry').onclick=function(){start()};$id('ldrOff').onclick=startOffline}
+document.body.appendChild(ov);
+
+/* ---------- تقسيم البيانات إلى عُقد صغيرة (كل عقدة نص JSON) ---------- */
+function flatten(c,carryFrom){
+ var f={};
+ function carry(pre){for(var k in carryFrom)if(pre.some(function(p){return k.indexOf(p)===0}))f[k]=carryFrom[k]}
+ var d=c[OK]!=null?parse(c[OK]):null;
+ if(d&&Array.isArray(d.salesOrders)){
+  var rest={};Object.keys(d).forEach(function(k){if(k!=='salesOrders')rest[k]=d[k]});
+  if(Object.keys(rest).length)f['v/datax']=JSON.stringify(rest);
+  d.salesOrders.forEach(function(so,i){var m={},wos=so.workOrders||[];Object.keys(so).forEach(function(k){if(k!=='workOrders')m[k]=so[k]});m._i=i;
+   var sid=enc(so.id!=null?so.id:'i'+i);f['v/so/'+sid]=JSON.stringify(m);
+   wos.forEach(function(wo,j){var w=Object.assign({},wo,{_i:j});f['v/wo/'+sid+'/'+enc(wo.id!=null?wo.id:'i'+j)]=JSON.stringify(w)})});
+ }else carry(['v/so/','v/wo/','v/datax']);
+ var t=c[TK]!=null?parse(c[TK]):null;
+ if(Array.isArray(t))t.forEach(function(x,i){f['v/ty/'+enc(x&&x.id!=null?x.id:'i'+i)]=JSON.stringify(Object.assign({},x,{_i:i}))});else carry(['v/ty/']);
+ var inv=c[IK]!=null?parse(c[IK]):null;
+ if(inv&&Array.isArray(inv.materials)&&Array.isArray(inv.movements)){
+  var ix={};Object.keys(inv).forEach(function(k){if(k!=='materials'&&k!=='movements')ix[k]=inv[k]});
+  if(Object.keys(ix).length)f['v/inx']=JSON.stringify(ix);
+  inv.materials.forEach(function(x,i){f['v/mat/'+enc(x&&x.id!=null?x.id:'i'+i)]=JSON.stringify(Object.assign({},x,{_i:i}))});
+  inv.movements.forEach(function(x,i){f['v/mov/'+enc(x&&x.id!=null?x.id:'i'+i)]=JSON.stringify(Object.assign({},x,{_i:i}))});
+ }else carry(['v/mat/','v/mov/','v/inx']);
+ return f;
+}
+function assemble(f){
+ var so={},wo={},ty=[],mat=[],mov=[],inx=null,dx=null,any=false;
+ Object.keys(f).forEach(function(k){var p=k.split('/'),v=parse(f[k]);if(v==null)return;any=true;
+  if(p[1]==='so')so[p[2]]=v;else if(p[1]==='wo')(wo[p[2]]=wo[p[2]]||[]).push(v);
+  else if(p[1]==='ty')ty.push(v);else if(p[1]==='mat')mat.push(v);else if(p[1]==='mov')mov.push(v);
+  else if(p[1]==='inx')inx=v;else if(p[1]==='datax')dx=v});
+ function clean(a){a.sort(byI);a.forEach(function(x){delete x._i});return a}
+ var sos=Object.keys(so).map(function(id){var s=so[id];s.workOrders=clean(wo[id]||[]);return s});
+ var out={};out[OK]=JSON.stringify(Object.assign({},dx||{},{salesOrders:clean(sos)}));
+ out[TK]=JSON.stringify(clean(ty));
+ out[IK]=JSON.stringify(Object.assign({},inx||{},{materials:clean(mat),movements:clean(mov)}));
+ return any?out:null;
+}
+function walk(v){var f={};(function w(o,p){if(typeof o==='string'){f['v/'+p]=o;return}if(o&&typeof o==='object')Object.keys(o).forEach(function(k){w(o[k],p?p+'/'+k:k)})})(v,'');return f}
+function sameFlat(a,b){var ka=Object.keys(a),kb=Object.keys(b);if(ka.length!==kb.length)return false;return ka.every(function(k){return a[k]===b[k]})}
+
+/* ---------- الحفظ (الفروقات فقط) ---------- */
+var bar,stEl,btnEl;
+function setBadge(){
+ if(!stEl||offline)return;
+ var t,c='#0f766e';
+ if(!admin){t='👁 وضع العرض فقط';c='#667085'}
+ else if(state==='fail'){t='⚠ فشل الحفظ — '+(stopRetry?'الحساب غير مصرّح له':'هتتعاد المحاولة');c='#c0392b'}
+ else if(state==='saving'){t='⏳ جاري الحفظ…';c='#b45309'}
+ else{t='✔ تم الحفظ';}
+ stEl.textContent=t;stEl.style.color=c;
+ btnEl.textContent=admin?'تسجيل الخروج':'🔒 دخول المسؤول';
+ var rb=$id('fbRetry');if(rb)rb.style.display=(admin&&state==='fail')?'':'none';
+}
+function schedule(){if(!admin)return;dirty=true;state='saving';setBadge();clearTimeout(timer);timer=setTimeout(flush,500)}
+function flush(){
+ if(flushing||!admin)return Promise.resolve();
+ flushing=true;
+ return (async function(){
+  try{
+   while(dirty){
+    dirty=false;
+    var now=flatten(cache,remote),up={},keys=[];
+    Object.keys(now).forEach(function(k){if(remote[k]!==now[k])up[k]=now[k]});
+    Object.keys(remote).forEach(function(k){if(!(k in now))up[k]=null});
+    keys=Object.keys(up);
+    for(var i=0;i<keys.length;i+=300){
+     var part={};keys.slice(i,i+300).forEach(function(k){part[k]=up[k]});
+     await tmo(D.update(D.ref(db),part),25000,'انتهت مهلة الحفظ');
+     Object.keys(part).forEach(function(k){if(part[k]===null)delete remote[k];else remote[k]=part[k]});
+    }
+   }
+   failN=0;stopRetry=false;state='ok';
+  }catch(e){
+   dirty=true;failN++;state='fail';
+   stopRetry=/PERMISSION_DENIED|permission/i.test(String(e&&(e.code||e.message)));
+   if(!stopRetry){clearTimeout(timer);timer=setTimeout(flush,Math.min(30000,2000*failN))}
+   console.warn('save failed',e);
+  }
+  flushing=false;
+  if(dirty&&state==='ok'){schedule()}
+  setBadge();
+ })();
+}
+window.addEventListener('beforeunload',function(e){if(admin&&(dirty||flushing)){e.preventDefault();e.returnValue=''}});
+
+/* ---------- localStorage مزيّف: التطبيق يكتب عليه عادي والتخزين الفعلي في Firebase ---------- */
+function installFake(){
+ var fake={getItem:function(k){return Object.prototype.hasOwnProperty.call(cache,k)?cache[k]:null},
+  setItem:function(k,v){cache[k]=String(v);if(KEYS.indexOf(k)>-1)schedule()},
+  removeItem:function(k){delete cache[k];if(KEYS.indexOf(k)>-1)schedule()},
+  clear:function(){cache={}}};
+ try{Object.defineProperty(window,'localStorage',{value:fake,configurable:true})}catch(e){}
+}
+
+/* ---------- وضع العرض / وضع المسؤول ---------- */
+function lock(){var v=document.body.classList.contains('viewonly');document.querySelectorAll('.qtyinput,.date-choice,.production-date-input,.manufacturing-history,.edit-cell').forEach(function(el){el.disabled=v})}
+function setAdmin(on){admin=on;document.body.classList.toggle('viewonly',!on);setBadge();lock()}
+function buildBar(){
+ bar=document.createElement('div');bar.id='fbBar';
+ bar.innerHTML='<span id="fbSt"></span><button type="button" id="fbRetry" style="display:none;background:#fdecea;color:#c0392b">إعادة</button><button type="button" id="fbBtn"></button>';
+ document.body.appendChild(bar);stEl=$id('fbSt');btnEl=$id('fbBtn');
+ $id('fbRetry').onclick=function(){stopRetry=false;dirty=true;flush()};
+ btnEl.onclick=async function(){
+  if(admin){btnEl.disabled=true;try{clearTimeout(timer);dirty=true;await flush();if(state==='fail'){if(!confirm('فيه تعديلات لم تُحفظ. تسجيل الخروج هيضيعها. تكمل؟')){btnEl.disabled=false;return}}await Au.signOut(auth)}catch(e){}location.reload();return}
+  $id('fbLogin').classList.add('open');$id('fbEmail').focus()};
+ var lg=document.createElement('div');lg.id='fbLogin';
+ lg.innerHTML='<form id="fbForm"><h2>دخول المسؤول</h2><p>سجّل دخولك بالحساب اللي عملته في Firebase عشان تقدر تعدّل.</p><input id="fbEmail" type="email" placeholder="البريد الإلكتروني" autocomplete="username" required><input id="fbPass" type="password" placeholder="كلمة السر" autocomplete="current-password" required><div class="err" id="fbErr"></div><div class="row"><button class="ldr-btn" type="submit" id="fbGo">دخول</button><button class="ldr-btn" type="button" id="fbCancel" style="background:#eef2f6;color:#182230">إلغاء</button></div></form>';
+ document.body.appendChild(lg);
+ $id('fbCancel').onclick=function(){lg.classList.remove('open')};
+ lg.addEventListener('mousedown',function(e){if(e.target===lg)lg.classList.remove('open')});
+ $id('fbForm').onsubmit=async function(e){e.preventDefault();var go=$id('fbGo'),er=$id('fbErr');er.textContent='';go.disabled=true;go.textContent='جاري الدخول…';
+  try{
+   await tmo(Au.signInWithEmailAndPassword(auth,$id('fbEmail').value.trim(),$id('fbPass').value),20000,'network');
+   if(!seeded){var s=await tmo(D.get(D.ref(db,'v')),25000,'network');var r2=s.exists()?walk(s.val()):{};if(!sameFlat(r2,remote)){location.reload();return}}
+   $id('fbPass').value='';lg.classList.remove('open');setAdmin(true);state='ok';
+   if(seeded){schedule()}setBadge();
+  }catch(err){
+   var c=String(err&&(err.code||err.message));
+   er.textContent=/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)?'الإيميل أو كلمة السر غلط.':/too-many/.test(c)?'محاولات كتير. استنى شوية وجرب تاني.':/network|network-request-failed/.test(c)?'مشكلة في الاتصال بالإنترنت.':/unauthorized-domain/.test(c)?'الدومين ده غير مضاف في Authorized domains في Firebase.':'تعذّر تسجيل الدخول: '+c;
+  }
+  go.disabled=false;go.textContent='دخول'};
+ var raf=0;new MutationObserver(function(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;lock()})}).observe(document.body,{childList:true,subtree:true});
+}
+
+function boot(){
+ var sc=document.createElement('script');sc.text=document.getElementById('app-code').textContent;document.body.appendChild(sc);
+ if(!bar)buildBar();setAdmin(admin);ov.remove();
+}
+
+function startOffline(){
+ offline=true;KEYS.forEach(function(k){var v=null;try{v=window.__ls&&window.__ls.getItem(k)}catch(e){}if(v!=null)cache[k]=v});
+ installFake();admin=false;boot();
+ stEl.textContent='📴 غير متصل — عرض فقط، التعديلات لن تُحفظ';stEl.style.color='#b45309';btnEl.style.display='none';
+}
+async function start(){
+ showLoad('جاري تحميل البيانات…');
+ try{
+  var m=await tmo(Promise.all([import(BASE+'firebase-app.js'),import(BASE+'firebase-auth.js'),import(BASE+'firebase-database.js')]),25000,'تعذّر تحميل مكتبة Firebase.');
+  A=m[0];Au=m[1];D=m[2];
+  app=A.initializeApp(CFG);auth=Au.getAuth(app);db=D.getDatabase(app);
+  var user=await tmo(new Promise(function(res){var u=Au.onAuthStateChanged(auth,function(x){u();res(x)})}),12000,'تعذّر التحقق من تسجيل الدخول.');
+  var snap=await tmo(D.get(D.ref(db,'v')),25000,'انتهت مهلة تحميل البيانات.');
+  remote=snap.exists()?walk(snap.val()):{};
+  var asm=assemble(remote);
+  if(asm){KEYS.forEach(function(k){cache[k]=asm[k]})}
+  else{ /* القاعدة فاضية: لو فيه بيانات على الجهاز هتترفع أول ما تسجل دخول */
+   KEYS.forEach(function(k){var v=null;try{v=window.__ls&&window.__ls.getItem(k)}catch(e){}if(v!=null){cache[k]=v;seeded=true}});
+  }
+  installFake();
+  admin=!!user;
+  boot();
+  if(admin){state='ok';if(seeded)schedule();setBadge()}
+  else if(seeded){var t=document.createElement('div');t.style.cssText='position:fixed;top:0;left:0;right:0;z-index:9;background:#fff3df;color:#8a5200;font:700 12px Cairo,Arial;text-align:center;padding:8px';t.textContent='قاعدة البيانات فاضية — بيانات هذا الجهاز هتترفع أول ما تدخل كمسؤول.';document.body.appendChild(t)}
+ }catch(e){
+  console.error(e);
+  var msg=String((e&&e.message)||e);
+  if(/PERMISSION_DENIED/i.test(msg))msg='القواعد (Rules) بتمنع القراءة.';
+  showFail(msg);
+ }
+}
+start();
 })();
 </script>
+
 
 </body>
 </html>
