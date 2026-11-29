@@ -769,6 +769,165 @@ function applyTheme(t){document.documentElement.dataset.theme=t;themeBtn.innerHT
 themeBtn.onclick=()=>applyTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
 applyTheme(safe(()=>LS().getItem('yehia-theme'),'light')==='dark'?'dark':'light');
 
+/* ---------- Backup: full export / import ---------- */
+(function(){
+const dl=(name,text,type)=>{const b=new Blob([text],{type:type||'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},600)};
+window.__dl=dl;
+const snapshot=()=>({app:'yehia-tracker',version:1,exportedAt:new Date().toISOString(),orders:data,types:typesData,inventory:inventory});
+const counts=o=>{const so=o.orders?.salesOrders||[];return {so:so.length,wo:so.reduce((n,s)=>n+(s.workOrders||[]).length,0),ty:(o.types||[]).length,mat:(o.inventory?.materials||[]).length,mov:(o.inventory?.movements||[]).length}};
+const validate=o=>{if(!o||o.app!=='yehia-tracker')return 'الملف ده مش نسخة احتياطية من الموقع.';if(!o.orders||!Array.isArray(o.orders.salesOrders))return 'بيانات S.O مفقودة أو تالفة.';if(!Array.isArray(o.types))return 'بيانات الطرازات مفقودة أو تالفة.';if(!o.inventory||!Array.isArray(o.inventory.materials)||!Array.isArray(o.inventory.movements))return 'بيانات الخامات مفقودة أو تالفة.';return ''};
+const row=(l,c)=>'<tr><td>'+l+'</td><td><b>'+fmt.format(c)+'</b></td></tr>';
+const tbl=c=>'<table class="bk-t">'+row('S.O',c.so)+row('W.O',c.wo)+row('الطرازات',c.ty)+row('الخامات',c.mat)+row('حركات المخزون',c.mov)+'</table>';
+const bk=document.createElement('button');bk.type='button';bk.className='theme-btn';bk.innerHTML='<span class="ico">💾</span><span>نسخة احتياطية</span>';
+themeBtn.insertAdjacentElement('afterend',bk);
+const ov=document.createElement('div');ov.className='overlay';ov.id='bkOverlay';document.body.appendChild(ov);
+let pending=null;
+function render(msg){
+ const view=document.body.classList.contains('viewonly'),off=!!window.__yehiaOffline;
+ ov.innerHTML='<div class="modal imp-modal" style="width:min(460px,100%)"><h2>💾 نسخة احتياطية</h2><p>احفظ كل بياناتك في ملف واحد، أو استرجعها منه.</p>'
+ +'<div class="bk-box"><b>بياناتك الحالية</b>'+tbl(counts(snapshot()))+'<button class="btn primary" type="button" data-bk="export">⬇ تنزيل نسخة احتياطية</button></div>'
+ +(view||off?'<div class="data-note">استرجاع نسخة متاح للمسؤول بعد تسجيل الدخول فقط.</div>':
+  '<div class="bk-box"><b>استرجاع من نسخة</b>'+(pending?'<p style="margin:6px 0">محتوى الملف <b>'+esc(pending.name)+'</b> ('+esc(pending.date)+'):</p>'+tbl(pending.c)+'<div class="data-note" style="background:#fdecea;color:#a1291f">هيتم استبدال كل البيانات الحالية بمحتوى الملف. وهننزّل نسخة من بياناتك الحالية الأول للأمان.</div><div class="modalactions"><button class="btn primary" type="button" data-bk="apply">استبدال البيانات</button><button class="btn" type="button" data-bk="cancel">إلغاء</button></div>':'<label class="btn file-pick" for="bkFile">⬆ اختيار ملف نسخة احتياطية</label><input id="bkFile" type="file" accept=".json,application/json" hidden>')+'</div>')
+ +(msg?'<div class="bk-msg">'+msg+'</div>':'')
+ +'<div class="modalactions"><button class="btn" type="button" data-bk="close">إغلاق</button></div></div>';
+}
+function open(){pending=null;render('');ov.classList.add('open')}
+bk.onclick=open;
+ov.addEventListener('mousedown',e=>{if(e.target===ov)ov.classList.remove('open')});
+ov.addEventListener('click',async e=>{const b=e.target.closest('[data-bk]');if(!b)return;const a=b.dataset.bk;
+ if(a==='close')ov.classList.remove('open');
+ else if(a==='export'){dl('yehia-backup-'+localISODate()+'.json',JSON.stringify(snapshot()));toast('تم تنزيل النسخة الاحتياطية')}
+ else if(a==='cancel'){pending=null;render('')}
+ else if(a==='apply'&&pending){
+  b.disabled=true;
+  try{
+   dl('yehia-before-restore-'+localISODate()+'.json',JSON.stringify(snapshot()));
+   const o=pending.obj;localStorage.setItem(ordersKey,JSON.stringify(o.orders));localStorage.setItem(typesKey,JSON.stringify(o.types));localStorage.setItem(inventoryKey,JSON.stringify(o.inventory));
+   const s=window.__yehiaSync;if(s){render('⏳ جاري الحفظ على Firebase…');await s.flush();if(!s.ok()){render('<span style="color:#c0392b">⚠ فشل الحفظ على Firebase. البيانات لم تُستبدل بعد. تأكد من الاتصال وحاول تاني.</span>');return}}
+   render('✔ تم الاسترجاع. جاري إعادة تحميل الصفحة…');setTimeout(()=>location.reload(),900);
+  }catch(err){render('<span style="color:#c0392b">تعذّر الاسترجاع: '+esc(err.message||err)+'</span>')}
+ }});
+ov.addEventListener('change',async e=>{if(e.target.id!=='bkFile')return;const f=e.target.files[0];if(!f)return;
+ try{const o=JSON.parse(await f.text());const bad=validate(o);if(bad){render('<span style="color:#c0392b">'+bad+'</span>');return}
+  pending={name:f.name,obj:o,c:counts(o),date:o.exportedAt?new Date(o.exportedAt).toLocaleString('ar-EG'):'تاريخ غير معروف'};render('')}
+ catch(err){render('<span style="color:#c0392b">الملف مش JSON سليم.</span>')}});
+})();
+
+/* ---------- Excel import v2: read all sheets, preview, report ---------- */
+(function(){
+const AL={
+ item:['item','itemno','itemnumber','itemcode','itemname','partno','partnumber','partcode','partmark','mark','markno','pcmark','assemblymark','code','ref','الصنف','رقمالصنف','كودالصنف','البند','رقمالبند','كود'],
+ qty:['qty','quantity','quantities','requiredqty','qtyrequired','totalqty','qtytotal','nos','pcs','pieces','count','الكمية','الكميه','العدد','عدد','كميه'],
+ section:['section','sections','sec','profile','size','القطاع','المقطع','قطاع','مقطع'],
+ length:['length','len','lengthmm','الطول','طول'],
+ weight:['weight','wt','weightkg','wtkg','unitweight','weightunit','الوزن','وزن','وزنالقطعة'],
+ grade:['stgr','stgrade','steelgrade','steel','material','grade','grd','quality','steelquality','الخامة','الدرجة','خامة']};
+const FIELDS=[['item','ITEM *'],['qty','QTY *'],['section','SECTION'],['length','LENGTH'],['weight','WEIGHT'],['grade','ST.GR']];
+const normDigits=s=>String(s).replace(/[٠-٩]/g,d=>d.charCodeAt(0)-0x660).replace(/[۰-۹]/g,d=>d.charCodeAt(0)-0x6F0).replace(/٫/g,'.').replace(/٬/g,',');
+function toNum(v){if(typeof v==='number')return {n:v};const s=normDigits(v??'').trim();if(s==='')return {n:NaN,empty:true};const c=s.replace(/[\s,]/g,'');if(/^-?\d+(\.\d+)?$/.test(c))return {n:Number(c)};const m=c.match(/^-?\d+(\.\d+)?/);if(m)return {n:Number(m[0]),warn:'اتقرا الرقم '+m[0]+' من النص "'+s+'"'};return {n:NaN,bad:true,raw:s}}
+function detect(rows){for(let i=0;i<Math.min(rows.length,60);i++){const hs=(rows[i]||[]).map(normalizeHeader),used=new Set(),map={};const find=k=>{let ix=hs.findIndex((h,c)=>!used.has(c)&&h&&AL[k].includes(h));if(ix<0)ix=hs.findIndex((h,c)=>!used.has(c)&&h&&AL[k].some(a=>a.length>=4&&h.startsWith(a)));if(ix>=0)used.add(ix);return ix};map.item=find('item');map.qty=find('qty');if(map.item<0||map.qty<0)continue;for(const k of ['section','length','weight','grade'])map[k]=find(k);return {headerAt:i,map}}return null}
+function parseRows(rows,headerAt,map,code){
+ const out=[],issues=[],seen=new Map();let skipped=0;
+ for(let r=headerAt+1;r<rows.length;r++){
+  const rw=rows[r];if(!rw||!rw.some(v=>v!==''&&v!=null))continue;
+  const xr=r+1,item=String(rw[map.item]??'').trim(),q=toNum(rw[map.qty]);
+  if(!item){if(!q.empty&&Number.isFinite(q.n)&&q.n>0)issues.push({row:xr,level:'error',item:'',msg:'فيه كمية ('+q.n+') من غير رقم ITEM — اتجاهل الصف'});else skipped++;continue}
+  if(/^(total|grandtotal|subtotal|الإجمالي|اجمالي|الاجمالي|المجموع)$/i.test(item.replace(/\s/g,''))){skipped++;continue}
+  if(q.empty){issues.push({row:xr,level:'error',item,msg:'الكمية فاضية — اتجاهل الصف'});continue}
+  if(q.bad){issues.push({row:xr,level:'error',item,msg:'الكمية "'+q.raw+'" مش رقم — اتجاهل الصف'});continue}
+  if(q.n<0){issues.push({row:xr,level:'error',item,msg:'الكمية سالبة ('+q.n+') — اتجاهل الصف'});continue}
+  const warns=[];if(q.warn)warns.push(q.warn);if(q.n===0)warns.push('الكمية صفر');if(!Number.isInteger(q.n))warns.push('الكمية كسرية ('+q.n+')');if(q.n>10000)warns.push('الكمية كبيرة جدًا ('+q.n+')');
+  const occ=(seen.get(item)||0)+1;seen.set(item,occ);if(occ>1)warns.push('ITEM مكرر ('+occ+'×) — اتضاف بلاحقة -'+occ);
+  const sec=map.section<0?'':String(rw[map.section]??'').trim(),grade=map.grade<0?'':String(rw[map.grade]??'').trim(),len=map.length<0?'':(rw[map.length]??'');
+  let w='';if(map.weight>=0){const wn=toNum(rw[map.weight]);if(wn.empty)warns.push('من غير وزن (هيأثر على حساب الأطنان)');else if(wn.bad)warns.push('الوزن "'+wn.raw+'" مش رقم — اتساب فاضي');else{w=wn.n;if(wn.warn)warns.push('الوزن: '+wn.warn)}}
+  if(map.section>=0&&!sec)warns.push('من غير SECTION');
+  warns.forEach(m=>issues.push({row:xr,level:'warn',item,msg:m}));
+  out.push({row:xr,warns,part:{id:code+'-'+item+(occ>1?'-'+occ:''),item,qty:q.n,section:sec,length:len,weight:w,grade}});
+ }
+ return {rows:out,issues,skipped};
+}
+async function readAllSheets(file){
+ if(/\.csv$/i.test(file.name)){const buf=await file.arrayBuffer();let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){txt=new TextDecoder('windows-1256').decode(buf)}return [{name:'CSV',rows:parseCsv(txt.replace(/^﻿/,''))}]}
+ if(!globalThis.JSZip)throw new Error('مكتبة قراءة Excel غير متاحة.');
+ let zip;try{zip=await JSZip.loadAsync(file)}catch(e){throw new Error('الملف مش xlsx سليم. لو ملف Excel قديم (xls) افتحه واحفظه كـ xlsx.')}
+ const bookF=zip.file('xl/workbook.xml'),relsF=zip.file('xl/_rels/workbook.xml.rels');if(!bookF||!relsF)throw new Error('بنية ملف Excel مش متوافقة.');
+ const book=xmlDoc(await bookF.async('text')),rels=xmlDoc(await relsF.async('text'));
+ let shared=[];const sf=zip.file('xl/sharedStrings.xml');if(sf){const x=xmlDoc(await sf.async('text'));shared=[...x.getElementsByTagName('si')].map(si=>{const ts=[];for(const t of si.getElementsByTagName('t')){if(t.parentNode.nodeName==='rPh')continue;ts.push(t.textContent||'')}return ts.join('')})}
+ const out=[];
+ for(const sh of book.getElementsByTagName('sheet')){
+  const stt=sh.getAttribute('state');if(stt==='hidden'||stt==='veryHidden')continue;
+  const rid=sh.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id')||sh.getAttribute('r:id');
+  const rel=[...rels.getElementsByTagName('Relationship')].find(r=>r.getAttribute('Id')===rid);if(!rel)continue;
+  let tg=rel.getAttribute('Target')||'';tg=tg.startsWith('/')?zipPath(tg.slice(1)):zipPath('xl/'+tg);
+  const f=zip.file(tg);if(!f)continue;
+  const xml=xmlDoc(await f.async('text')),rows=[];
+  for(const rw of xml.getElementsByTagName('row')){const rn=Number(rw.getAttribute('r'))||rows.length+1,vals=[];
+   for(const c of rw.getElementsByTagName('c')){const ref=c.getAttribute('r')||'',L=(ref.match(/^[A-Z]+/i)||['A'])[0].toUpperCase();let col=0;for(const ch of L)col=col*26+ch.charCodeAt(0)-64;col--;
+    const ty=c.getAttribute('t'),v=c.getElementsByTagName('v')[0]?.textContent??'';let val=v;
+    if(ty==='s')val=shared[Number(v)]??'';else if(ty==='inlineStr')val=[...c.getElementsByTagName('t')].map(t=>t.textContent||'').join('');else if(ty==='b')val=v==='1';else if(ty==='e')val='';else if(v!==''&&Number.isFinite(Number(v))&&ty!=='str')val=Number(v);
+    vals[col]=val}
+   rows[rn-1]=vals}
+  if(rows.some(r=>r&&r.some(v=>v!==''&&v!=null)))out.push({name:sh.getAttribute('name')||('Sheet'+(out.length+1)),rows});
+ }
+ if(!out.length)throw new Error('الملف مفيهوش أوراق فيها بيانات.');return out;
+}
+const colL=i=>{let s='',n=i+1;while(n>0){const m=(n-1)%26;s=String.fromCharCode(65+m)+s;n=Math.floor((n-1)/26)}return s};
+const ov=document.createElement('div');ov.className='overlay';ov.id='impOverlay';document.body.appendChild(ov);
+let st=null;
+const ready=()=>st.map&&st.map.item>=0&&st.map.qty>=0&&st.map.item!=null&&st.map.qty!=null;
+function analyse(){return ready()?parseRows(st.sheets[st.si].rows,st.headerAt,st.map,st.type.code):{rows:[],issues:[],skipped:0}}
+function hasProd(p){const code=st.type.code,k=partKey(p);for(const so of data.salesOrders)for(const wo of so.workOrders||[]){if(!modelEntries(wo).some(m=>m.model===code))continue;if(Number(wo.production?.[k])>0||(wo.productionEntries?.[k]||[]).some(e=>Number(e.qty)>0))return true}return false}
+function diffInfo(res){const cur=new Map((st.type.parts||[]).map(p=>[p.id,p])),ids=new Set();let add=0,chg=0,same=0;for(const {part} of res.rows){ids.add(part.id);const c=cur.get(part.id);if(!c)add++;else if(['qty','section','length','weight','grade'].some(k=>String(c[k]??'')!==String(part[k]??'')))chg++;else same++}const removed=(st.type.parts||[]).filter(p=>!ids.has(p.id));return {add,chg,same,removed,withProd:removed.filter(hasProd)}}
+function newList(res){const parts=res.rows.map(x=>x.part);if(st.mode==='replace')return parts;const m=new Map(parts.map(p=>[p.id,p])),cur=(st.type.parts||[]).map(p=>m.has(p.id)?{...p,...m.get(p.id)}:p),have=new Set(cur.map(p=>p.id));return cur.concat(parts.filter(p=>!have.has(p.id)))}
+function mapPanel(){
+ const rows=st.sheets[st.si].rows,hdr=rows[st.headerAt]||[];let nc=0;for(let i=0;i<Math.min(rows.length,60);i++)nc=Math.max(nc,(rows[i]||[]).length);
+ const opts=sel=>'<option value="-1">— بدون —</option>'+Array.from({length:nc},(_,c)=>'<option value="'+c+'"'+(sel===c?' selected':'')+'>'+colL(c)+(hdr[c]!==undefined&&hdr[c]!==''?' · '+esc(String(hdr[c]).slice(0,18)):'')+'</option>').join('');
+ return '<div class="imp-map">'+(st.auto?'':'<div class="data-note" style="background:#fff3df;color:#8a5200;margin:0 0 8px">ما قدرتش أتعرف على أعمدة ITEM وQTY تلقائيًا. حدّد رقم صف العناوين والأعمدة بنفسك.</div>')+'<div class="formgrid" style="grid-template-columns:repeat(4,1fr)"><div class="field"><label>صف العناوين (رقم الصف في Excel)</label><input id="impHdr" type="number" min="1" value="'+(st.headerAt+1)+'"></div>'+FIELDS.map(([k,l])=>'<div class="field"><label>'+l+'</label><select data-map="'+k+'">'+opts(st.map&&st.map[k]!=null?st.map[k]:-1)+'</select></div>').join('')+'</div></div>';
+}
+function body(){
+ const res=analyse(),errs=res.issues.filter(i=>i.level==='error'),warns=res.issues.filter(i=>i.level==='warn'),d=ready()?diffInfo(res):null;
+ st.res=res;st.d=d;
+ const okBtn=document.getElementById('impOk');if(okBtn)okBtn.disabled=!res.rows.length;
+ let h='<div class="imp-chips"><span class="chip g">✔ '+fmt.format(res.rows.length)+' صف صالح</span><span class="chip a">⚠ '+fmt.format(warns.length)+' تحذير</span><span class="chip r">✖ '+fmt.format(errs.length)+' خطأ (اتجاهل)</span><span class="chip n">'+fmt.format(res.skipped)+' صف فاضي/إجمالي</span></div>';
+ if(d)h+='<div class="imp-diff"><b>مقارنة مع الطراز الحالي:</b> جديد '+fmt.format(d.add)+' · متغيّر '+fmt.format(d.chg)+' · زي ما هو '+fmt.format(d.same)+(st.mode==='replace'?' · <span style="color:#c0392b">هيتحذف '+fmt.format(d.removed.length)+'</span>':'')+(st.mode==='replace'&&d.withProd.length?'<div class="data-note" style="background:#fdecea;color:#a1291f">⚠ '+fmt.format(d.withProd.length)+' عنصر من اللي هيتحذف عليه إنتاج مسجل. اختار "دمج" لو مش عايز تفقده.</div>':'')+'</div>';
+ if(res.issues.length){const only=st.only;h+='<details class="imp-issues"'+(errs.length?' open':'')+'><summary>تقرير المشاكل ('+fmt.format(res.issues.length)+')</summary><ul>'+res.issues.slice(0,150).map(i=>'<li class="'+i.level+'">صف '+i.row+(i.item?' · '+esc(i.item):'')+': '+esc(i.msg)+'</li>').join('')+(res.issues.length>150?'<li>… و'+(res.issues.length-150)+' كمان (في ملف التقرير)</li>':'')+'</ul></details>'}
+ const bad=new Set(res.issues.map(i=>i.row)),list=(st.only?res.rows.filter(x=>x.warns.length):res.rows).slice(0,80);
+ h+='<label class="imp-only"><input type="checkbox" id="impOnly"'+(st.only?' checked':'')+'> أظهر الصفوف اللي فيها تحذير فقط</label><div class="tablewrap imp-table"><table class="need-table"><thead><tr><th>صف</th><th>ITEM</th><th>QTY</th><th>SECTION</th><th>LENGTH</th><th>WEIGHT</th><th>ST.GR</th><th></th></tr></thead><tbody>'+(list.length?list.map(x=>{const p=x.part;return '<tr><td>'+x.row+'</td><td dir="ltr">'+esc(p.item)+'</td><td>'+esc(p.qty)+'</td><td dir="ltr">'+esc(p.section)+'</td><td>'+esc(p.length)+'</td><td>'+esc(p.weight)+'</td><td>'+esc(p.grade)+'</td><td title="'+esc(x.warns.join(' | '))+'">'+(x.warns.length?'⚠':'✔')+'</td></tr>'}).join(''):'<tr><td colspan="8" style="text-align:center;color:#667085">'+(ready()?'مفيش صفوف':'حدّد أعمدة ITEM وQTY')+'</td></tr>')+'</tbody></table></div>'+(res.rows.length>80?'<div class="sub">معروض أول 80 صف من '+fmt.format(res.rows.length)+'.</div>':'');
+ document.getElementById('impBody').innerHTML=h;
+}
+function shell(){
+ const sh=st.sheets;
+ ov.innerHTML='<div class="modal imp-modal"><h2>معاينة الاستيراد — '+esc(st.type.code)+'</h2><p>الملف: <b>'+esc(st.file.name)+'</b>'+(sh.length>1?' · الورقة: <select id="impSheet">'+sh.map((s,i)=>'<option value="'+i+'"'+(i===st.si?' selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select>':'')+' · <a href="#" id="impToggleMap">تعديل الأعمدة</a></p><div id="impMapBox"'+(st.auto?' hidden':'')+'>'+mapPanel()+'</div><div class="imp-mode"><label><input type="radio" name="impMode" value="replace"'+(st.mode==='replace'?' checked':'')+'> استبدال كل عناصر الطراز</label><label><input type="radio" name="impMode" value="merge"'+(st.mode==='merge'?' checked':'')+'> دمج (تحديث الموجود وإضافة الجديد من غير حذف)</label></div><div id="impBody"></div><div class="modalactions"><button class="btn primary" type="button" id="impOk">تأكيد الاستيراد</button><button class="btn" type="button" id="impRep">⬇ تنزيل تقرير المشاكل</button><button class="btn" type="button" id="impNo">إلغاء</button></div></div>';
+ body();
+}
+function pickSheet(i){st.si=i;const rows=st.sheets[i].rows,dt=detect(rows);st.auto=!!dt;if(dt){st.headerAt=dt.headerAt;st.map=dt.map}else{let h=rows.findIndex(r=>r&&r.filter(v=>v!==''&&v!=null).length>=2);st.headerAt=Math.max(0,h);st.map={item:-1,qty:-1,section:-1,length:-1,weight:-1,grade:-1}}}
+ov.addEventListener('change',e=>{const t=e.target;if(!st)return;
+ if(t.id==='impSheet'){pickSheet(Number(t.value));shell();return}
+ if(t.dataset.map){st.map[t.dataset.map]=Number(t.value);body();return}
+ if(t.id==='impHdr'){st.headerAt=Math.max(0,(Number(t.value)||1)-1);document.getElementById('impMapBox').innerHTML=mapPanel();body();return}
+ if(t.name==='impMode'){st.mode=t.value;body();return}
+ if(t.id==='impOnly'){st.only=t.checked;body()}});
+ov.addEventListener('click',async e=>{if(!st)return;const t=e.target;
+ if(t.id==='impToggleMap'){e.preventDefault();const b=document.getElementById('impMapBox');b.hidden=!b.hidden;return}
+ if(t.id==='impNo'){ov.classList.remove('open');st=null;return}
+ if(t.id==='impRep'){const r=st.res;if(!r)return;const csv='﻿sheet row,level,item,message\n'+r.issues.map(i=>[i.row,i.level==='error'?'خطأ':'تحذير','"'+String(i.item).replace(/"/g,'""')+'"','"'+i.msg.replace(/"/g,'""')+'"'].join(',')).join('\n');window.__dl('import-report-'+st.type.code+'.csv',csv,'text/csv;charset=utf-8');return}
+ if(t.id==='impOk'){const res=st.res,d=st.d;if(!res||!res.rows.length)return;
+  if(st.mode==='replace'&&d&&d.withProd.length&&!await askConfirm('فيه '+d.withProd.length+' عنصر عليه إنتاج مسجل هيتحذف مع الاستبدال. تكمل؟'))return;
+  const ty=st.type,list=newList(res);ty.parts=list;typePage=1;manualEdit=false;selectedExcel=st.file;const ok=saveTypes();renderTypes();refreshModelChoices();renderOrders();
+  $('#selectedFileName').textContent='الملف المحدد: '+st.file.name;$('#importNotice').textContent='تم استيراد '+fmt.format(res.rows.length)+' ITEM من '+st.file.name+(res.issues.length?' ('+fmt.format(res.issues.length)+' ملاحظة).':'.');
+  toast(ok?'تم استيراد '+res.rows.length+' ITEM':'تم الاستيراد مؤقتًا؛ التخزين غير متاح');ov.classList.remove('open');st=null}});
+$('#typeExcel').accept='.xlsx,.xlsm,.csv';
+$('#typeExcel').onchange=async e=>{const file=e.target.files?.[0],t=activeType();e.target.value='';if(!file||!t)return;
+ $('#selectedFileName').textContent='جارٍ قراءة '+file.name+'...';
+ try{
+  const sheets=await readAllSheets(file);
+  let best=-1,bi=0;sheets.forEach((s,i)=>{const dt=detect(s.rows);if(!dt)return;const n=parseRows(s.rows,dt.headerAt,dt.map,t.code).rows.length;if(n>best){best=n;bi=i}});
+  st={file,type:t,sheets,si:0,mode:'replace',only:false,res:null,d:null};pickSheet(best>=0?bi:0);
+  if((t.parts||[]).length)st.mode='replace';
+  shell();ov.classList.add('open');$('#selectedFileName').textContent=file.name;
+ }catch(err){$('#selectedFileName').textContent=file.name;$('#importNotice').textContent=err?.message||'تعذر قراءة الملف.';toast('لم يتم استيراد الملف')}};
+})();
+
 /* ---------- Mobile: tables become cards ---------- */
 function labelTables(){qa('.tablewrap > table:not(.need-table)').forEach(t=>{t.classList.add('cardable');const heads=qa('thead th',t).map(h=>h.textContent.trim());
   qa('tbody tr',t).forEach(tr=>{if(tr.dataset.lb)return;tr.dataset.lb='1';[...tr.cells].forEach((td,i)=>{if(td.colSpan>1||td.querySelector('input[type=checkbox]')&&!td.textContent.trim())return;const h=heads[i];if(h)td.dataset.label=h})})})}
@@ -779,6 +938,18 @@ showView('home');
 })();
 </script>
 <style>
+.imp-modal{width:min(980px,100%)!important;max-height:92vh;overflow:auto}
+.imp-chips{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.imp-chips .chip{font:700 11px Cairo,Arial;padding:5px 11px;border-radius:20px;background:#eef2f6;color:#475467}
+.imp-chips .chip.g{background:#e7f6ee;color:#176b38}.imp-chips .chip.a{background:#fff3df;color:#8a5200}.imp-chips .chip.r{background:#fdecea;color:#a1291f}
+.imp-mode{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0;font-size:12px}.imp-mode label,.imp-only{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px}
+.imp-diff{font-size:12px;margin:6px 0}
+.imp-issues{border:1px solid #e5e9f0;border-radius:10px;padding:8px 12px;margin:8px 0;font-size:12px}.imp-issues summary{cursor:pointer;font-weight:700}
+.imp-issues ul{max-height:150px;overflow:auto;margin:8px 0 0;padding-right:18px}.imp-issues li.error{color:#a1291f}.imp-issues li.warn{color:#8a5200}
+.imp-table{max-height:260px;min-height:0!important;margin:8px 0;border:1px solid #e5e9f0;border-radius:10px}.imp-table table{min-width:0!important}
+.imp-map{margin:8px 0}
+.bk-box{border:1px solid #e5e9f0;border-radius:12px;padding:12px 14px;margin:10px 0}.bk-t{border-collapse:collapse;margin:8px 0 10px;font-size:12px;min-width:0!important;width:auto}.bk-t td{padding:3px 14px 3px 0;border:0}
+.bk-msg{font-size:12px;margin:8px 0}
 body.viewonly #newSoBtn,body.viewonly #editSoBtn,body.viewonly #deleteSoBtn,body.viewonly #newWoBtn,body.viewonly #editWoBtn,body.viewonly #deleteWoBtn,body.viewonly #newTypeBtn,body.viewonly label[for=typeExcel],body.viewonly #toggleManualBtn,body.viewonly #addTypeRowBtn,body.viewonly #deleteTypeBtn,body.viewonly #addAngleBtn,body.viewonly #addSheetBtn,body.viewonly [data-material-edit],body.viewonly [data-material-move],body.viewonly [data-material-delete],body.viewonly .movement-delete,body.viewonly [data-delete-part],body.viewonly .full-btn,body.viewonly .stepper .step-btn{display:none!important}
 body.viewonly .qtyinput,body.viewonly .date-choice,body.viewonly .production-date-input,body.viewonly .manufacturing-history,body.viewonly .edit-cell{background:#f3f5f7!important;color:#4b5a6b;cursor:not-allowed;resize:none}
 body.viewonly .stepper{padding:3px 8px}
@@ -808,7 +979,7 @@ var BASE='https://www.gstatic.com/firebasejs/10.12.2/';
 var OK='riwaq-so-wo-production-v1',TK='riwaq-types-data-v1',IK='yehia-raw-materials-v1',KEYS=[OK,TK,IK];
 try{window.__ls=window.localStorage}catch(e){}
 var cache={},remote={},admin=false,seeded=false,A,Au,D,app,auth,db;
-var offline=false,timer=0,flushing=false,dirty=false,failN=0,stopRetry=false,state='';
+var curP=null,offline=false,timer=0,flushing=false,dirty=false,failN=0,stopRetry=false,state='';
 
 function $id(i){return document.getElementById(i)}
 function tmo(p,ms,msg){return Promise.race([p,new Promise(function(_,rej){setTimeout(function(){rej(new Error(msg||'انتهت المهلة'))},ms)})])}
@@ -876,9 +1047,10 @@ function setBadge(){
 }
 function schedule(){if(!admin)return;dirty=true;state='saving';setBadge();clearTimeout(timer);timer=setTimeout(flush,500)}
 function flush(){
- if(flushing||!admin)return Promise.resolve();
+ if(!admin)return Promise.resolve();
+ if(flushing)return curP;
  flushing=true;
- return (async function(){
+ curP=(async function(){
   try{
    while(dirty){
     dirty=false;
@@ -903,10 +1075,12 @@ function flush(){
   if(dirty&&state==='ok'){schedule()}
   setBadge();
  })();
+ return curP;
 }
 window.addEventListener('beforeunload',function(e){if(admin&&(dirty||flushing)){e.preventDefault();e.returnValue=''}});
 
 /* ---------- localStorage مزيّف: التطبيق يكتب عليه عادي والتخزين الفعلي في Firebase ---------- */
+window.__yehiaSync={flush:function(){dirty=true;clearTimeout(timer);return flush()},ok:function(){return state!=='fail'}};
 function installFake(){
  var fake={getItem:function(k){return Object.prototype.hasOwnProperty.call(cache,k)?cache[k]:null},
   setItem:function(k,v){cache[k]=String(v);if(KEYS.indexOf(k)>-1)schedule()},
@@ -951,7 +1125,7 @@ function boot(){
 }
 
 function startOffline(){
- offline=true;KEYS.forEach(function(k){var v=null;try{v=window.__ls&&window.__ls.getItem(k)}catch(e){}if(v!=null)cache[k]=v});
+ offline=true;window.__yehiaOffline=true;KEYS.forEach(function(k){var v=null;try{v=window.__ls&&window.__ls.getItem(k)}catch(e){}if(v!=null)cache[k]=v});
  installFake();admin=false;boot();
  stEl.textContent='📴 غير متصل — عرض فقط، التعديلات لن تُحفظ';stEl.style.color='#b45309';btnEl.style.display='none';
 }
