@@ -11,7 +11,7 @@
  */
 var SHEET_ID = '';          // اختياري: ID الشيت لو السكريبت مش مربوط بيه
 var DATA_SHEET = 'YEHIA_DATA';
-var ADMIN_PASSWORD = 'غيّر-كلمة-المرور-دي';
+var ADMIN_PASSWORD = '5443';
 var CHUNK = 40000;          // حد الخلية 50000 حرف
 
 function getSpreadsheet_() {
