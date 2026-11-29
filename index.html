@@ -938,6 +938,16 @@ showView('home');
 })();
 </script>
 <style>
+/* material form layout fix */
+#materialForm.modal{width:min(540px,100%)}
+#materialForm .formgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 12px;align-items:start}
+#materialForm .field{min-width:0;position:relative}
+#materialForm .field>input:not([type=hidden]),#materialForm .field>select,#materialForm .field>.dd-trigger{width:100%;height:44px;box-sizing:border-box}
+#materialForm .stepper{display:flex;width:100%;height:44px;box-sizing:border-box;border-radius:12px;padding:3px 4px;margin:0}
+#materialForm .stepper .qtyinput{flex:1;min-width:0;width:auto;height:100%}
+#materialForm input::placeholder{color:#a9b4c1;font-weight:400}
+#materialForm .material-section-hint{position:absolute;left:2px;top:1px;font-size:10px}
+@media(max-width:520px){#materialForm .formgrid{grid-template-columns:1fr}}
 .imp-modal{width:min(980px,100%)!important;max-height:92vh;overflow:auto}
 .imp-chips{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
 .imp-chips .chip{font:700 11px Cairo,Arial;padding:5px 11px;border-radius:20px;background:#eef2f6;color:#475467}
